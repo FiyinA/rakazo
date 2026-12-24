@@ -7,6 +7,7 @@ import {
 import {
   botMessageHopExhausted,
   containsSecret,
+  groupByRoutineModel,
   INBOUND_PAYLOAD_TAG,
   inboundRoutineBlock,
   jsonRoutineEvent,
@@ -22,7 +23,7 @@ import {
   withTransactionRetry,
 } from "@rakazo/db";
 import { currentBotMessageHop } from "../messaging/bot-messages.js";
-import { inboundRoutineModelPin } from "../models/model-selection.js";
+import { routineRunModelPin } from "../models/model-selection.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
 import { wakeRun } from "../runs/wakeups/wake-run.js";
 import {
@@ -160,7 +161,8 @@ export async function emitSpaceEvent(
           routine.memberUserId == null ||
           (routine.memberUserId === memberUserId && memberUserId === owner.userId),
       );
-      if (eligible.length === 0) return null;
+      const first = eligible[0];
+      if (!first) return null;
 
       const promptText = [
         ...eligible.map(inboundRoutineBlock),
@@ -173,7 +175,7 @@ export async function emitSpaceEvent(
         { kind: "text", text: promptText },
       ];
       const clientNonce = inboundDeliveryClientNonce("space_event", targetBotId, idempotencyKey);
-      const pin = inboundRoutineModelPin(eligible);
+      const pin = groupByRoutineModel(eligible).length === 1 ? routineRunModelPin(first) : {};
       const privateOnly = eligible.some((routine) => routine.memberUserId != null);
 
       const alreadyLanded = await deps.prisma.message.findFirst({
@@ -219,13 +221,7 @@ export async function emitSpaceEvent(
                 status: "queued",
                 trigger: "webhook",
                 sourceMessageId: inbound.id,
-                ...(pin.modelProvider && pin.modelId
-                  ? {
-                      modelProvider: pin.modelProvider,
-                      modelId: pin.modelId,
-                      thinkingLevel: pin.thinkingLevel ?? null,
-                    }
-                  : {}),
+                ...pin,
               },
               select: { id: true },
             });
