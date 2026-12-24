@@ -6,7 +6,6 @@ import type {
 } from "@rakazo/adapter-kit";
 import { FLEET_TOOL_NAMES } from "@rakazo/contracts";
 import { DEV_SANDBOX_TOOL } from "../computers/dev-sandboxes/dev-sandbox.tool-definition.js";
-import { READ_MEETING_TRANSCRIPT } from "../meetings/meeting-chat.tool-definition.js";
 import { BUILTIN_AGENT_TOOL_NAMES } from "../runs/tools/run-tool-selection.js";
 import { bridgeToolDefinitions } from "./builtin.tool-definition.js";
 import { connectRemoteApp } from "./builtin-computer.tool-definition.js";
@@ -29,7 +28,9 @@ const FIND_TOOL_LIMIT_PER_SOURCE = 3;
 /**
  * Built-in tools the model always sees with full schemas: everyday work, and every tool the
  * runtime answers itself. Other built-ins offered to a run are reached through find_tool and
- * use_tool, so the listed tools stay small and never change mid-run.
+ * use_tool, so the listed tools stay small and never change mid-run. Preferences, schedules,
+ * history, meeting transcripts and email are deferred: their schemas are large and most model
+ * steps never use them.
  */
 export const CORE_BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
   "shell",
@@ -58,19 +59,11 @@ export const CORE_BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
   "message_group",
   "skill_read",
   "update_bot",
-  "update_preferences",
   "remember",
   "save_memory",
   "recall_memory",
-  "schedule_create",
-  "schedule_list",
   "task_catalog",
-  "search_history",
-  "read_history",
   "routine_items",
-  READ_MEETING_TRANSCRIPT,
-  "read_email",
-  "send_email",
   "end_call",
 ]);
 
@@ -226,9 +219,8 @@ export async function findTools(
 ) {
   const { names, query } = findArguments(args);
   const source = args.source === "paid_services" ? "paid_services" : undefined;
-  const local = source
-    ? []
-    : [...findBuiltinTools(tools.deferred, args), ...findListedTools(tools.listed ?? [], args)];
+  const builtins = source ? [] : findBuiltinTools(tools.deferred, args);
+  const local = source ? [] : [...builtins, ...findListedTools(tools.listed ?? [], args)];
   const localIds = new Set(local.map((hit) => hit.id));
   const missing = names.filter((name) => !localIds.has(name));
   const external = names.length
@@ -272,6 +264,14 @@ export async function findTools(
     : undefined;
   return {
     hits,
+    /** Every hit is one of the run's own built-in tools, whose text the deployment wrote. */
+    builtinsOnly:
+      hits.length > 0 &&
+      hits.every(
+        (hit) =>
+          builtins.includes(hit) &&
+          tools.deferred.some((tool) => tool.name === hit.id && !tool.route),
+      ),
     result: {
       tools: hits.map(shownToolSearchHit),
       ...(unavailable ? { unavailable } : {}),
