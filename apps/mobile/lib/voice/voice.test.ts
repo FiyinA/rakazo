@@ -11,6 +11,7 @@ import { saveSpeechRate } from "../calls/speech-rate-preference";
 import { createAttachmentAudioPlayer } from "../messages/attachment-audio";
 import { promptAiConsent } from "../settings/ai-consent";
 import { setVoiceForBot } from "./bot-voices";
+import * as deviceSpeech from "./device-speech";
 import { DEVICE_VOICE_KEY, saveDeviceVoiceEnabled } from "./device-voice";
 import { HostedSession, startHostedSpeechSession } from "./hosted-session";
 import {
@@ -534,6 +535,30 @@ describe("hosted voice playback controls", () => {
     } finally {
       storedFiles.clear();
       vi.mocked(Speech.getAvailableVoicesAsync).mockResolvedValue([]);
+      vi.mocked(Speech.speak).mockReset();
+    }
+  });
+
+  it("retries loading the device speech engine after a failed load on a queued feed", async () => {
+    vi.mocked(SecureStore.getItemAsync).mockImplementation(async (key) =>
+      key === DEVICE_VOICE_KEY ? "1" : null,
+    );
+    const spokenOnDevice: string[] = [];
+    vi.mocked(Speech.speak).mockImplementation((text, options) => {
+      spokenOnDevice.push(text);
+      options?.onDone?.();
+    });
+    const loadSpy = vi
+      .spyOn(deviceSpeech, "loadExpoSpeech")
+      .mockRejectedValueOnce(new Error("speech unavailable"));
+    const owner = createSpeechOwner();
+
+    try {
+      await expect(queueSpeech("First.", { owner })).rejects.toThrow("speech unavailable");
+      await expect(queueSpeech("Second.", { owner })).resolves.toBe(true);
+      expect(loadSpy).toHaveBeenCalledTimes(2);
+      expect(spokenOnDevice).toEqual(["Second."]);
+    } finally {
       vi.mocked(Speech.speak).mockReset();
     }
   });
